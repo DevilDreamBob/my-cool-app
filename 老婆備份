@@ -1,0 +1,144 @@
+import discord
+from discord.ext import commands
+from discord import app_commands
+import random
+import datetime
+
+# 設定台灣時區 (UTC+8)，確保每日準時在午夜 00:00 重置
+TW_TZ = datetime.timezone(datetime.timedelta(hours=8))
+
+# 記憶體儲存結構（依伺服器 ID 獨立分開儲存）
+# 結構: { guild_id: { user_id: { "waifu_id": int, "divorce_time": datetime, "marriage_time": datetime } } }
+guild_marriages = {}
+
+class WaifuView(discord.ui.View):
+    def __init__(self, author_id: int, guild_id: int):
+        super().__init__(timeout=None) # 設定永不逾時
+        self.author_id = author_id
+        self.guild_id = guild_id
+
+    @discord.ui.button(label="離婚", style=discord.ButtonStyle.danger, custom_id="divorce_btn")
+    async def divorce(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # 🛡️ 檢查：只有指令發起人自己可以點擊這個離婚按鈕
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message("❌ 這不是你的婚姻，你不能幫別人離婚！", ephemeral=True)
+            return
+
+        guild_data = guild_marriages.get(self.guild_id, {})
+        data = guild_data.get(interaction.user.id)
+
+        # 防呆：如果根本沒老婆
+        if not data or not data.get("waifu_id"):
+            await interaction.response.send_message("❌ 你現在本來就單身，不需要離婚！", ephemeral=True)
+            return
+
+        # 取得老婆的顯示名稱（防止老婆已退群，加個預設名稱防呆）
+        waifu_id = data["waifu_id"]
+        waifu_member = interaction.guild.get_member(waifu_id)
+        waifu_name = waifu_member.display_name if waifu_member else "前任"
+
+        # 登記離婚時間與清除老婆（統一使用台灣時間）
+        now = datetime.datetime.now(TW_TZ)
+        data["divorce_time"] = now
+        data["waifu_id"] = None
+        data["marriage_time"] = None
+        
+        # 停用按鈕，防止重複點擊
+        self.divorce.disabled = True
+        await interaction.response.edit_message(content=f"💔 你已經和 **{waifu_name}** 離婚了", embed=None, view=self)
+
+
+class WaifuCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    @app_commands.command(name="抽老婆", description="隨機抽取伺服器中的一位成員當作你的老婆！")
+    @app_commands.guild_only() # 限制只能在伺服器內使用，避免私訊報錯
+    async def draw_waifu(self, interaction: discord.Interaction):
+        await interaction.response.defer() # 預防成員過多導致讀取超時
+        
+        guild = interaction.guild
+        author = interaction.user
+        now = datetime.datetime.now(TW_TZ) # 取得台灣當前時間
+
+        # 初始化該伺服器的資料字典
+        if guild.id not in guild_marriages:
+            guild_marriages[guild.id] = {}
+        
+        guild_data = guild_marriages[guild.id]
+
+        # 初始化該伺服器中此使用者的資料
+        if author.id not in guild_data:
+            guild_data[author.id] = {"waifu_id": None, "divorce_time": None, "marriage_time": None}
+        
+        user_data = guild_data[author.id]
+
+        # 🔄 規則 0：每日午夜自動重置檢查
+        if user_data["waifu_id"] and user_data["marriage_time"]:
+            # 比對「上次結婚的日期」與「今天的日期」是否不同
+            if user_data["marriage_time"].date() != now.date():
+                user_data["waifu_id"] = None
+                user_data["marriage_time"] = None
+
+        # 🛑 規則 1：檢查是否處於「離婚冷卻期」（6小時內不能再娶）
+        if user_data["divorce_time"]:
+            cooldown_end = user_data["divorce_time"] + datetime.timedelta(hours=6)
+            if now < cooldown_end:
+                remaining = cooldown_end - now
+                hours, remainder = divmod(int(remaining.total_seconds()), 3600)
+                minutes = remainder // 60
+                await interaction.followup.send(
+                    f"❌ **{hours} 小時 {minutes} 分鐘**後可重新抽。", 
+                    ephemeral=True
+                )
+                return
+
+        # 🛑 規則 2：今天已經抽過老婆且沒按離婚，今天內重複按都是同一個
+        if user_data["waifu_id"]:
+            waifu_member = guild.get_member(user_data["waifu_id"])
+            # 如果老婆還在伺服器裡，直接輸出原本的老婆
+            if waifu_member:
+                embed = self.create_waifu_embed(author, waifu_member)
+                view = WaifuView(author.id, guild.id)
+                await interaction.followup.send(content="🎉 恭喜", embed=embed, view=view)
+                return
+            else:
+                # 如果老婆退群了，自動強制離婚
+                user_data["waifu_id"] = None
+                user_data["marriage_time"] = None
+
+        # 🛑 規則 3：開始抽新老婆
+        # 過濾掉機器人自己、以及發起人自己
+        available_members = [m for m in guild.members if not m.bot and m.id != author.id]
+        
+        if not available_members:
+            await interaction.followup.send("❌ 伺服器裡沒有其他人類可以當你的老婆了！", ephemeral=True)
+            return
+
+        # 隨機抽取
+        chosen_waifu = random.choice(available_members)
+        
+        # 紀錄結婚狀態
+        user_data["waifu_id"] = chosen_waifu.id
+        user_data["marriage_time"] = now
+
+        # 產生 Embed 畫面與 UI 按鈕
+        embed = self.create_waifu_embed(author, chosen_waifu)
+        view = WaifuView(author.id, guild.id)
+        
+        await interaction.followup.send(content="🎉 恭喜", embed=embed, view=view)
+
+    def create_waifu_embed(self, author: discord.Member, waifu: discord.Member) -> discord.Embed:
+        """建立老婆資料的精美字卡"""
+        embed = discord.Embed(
+            title="抽老婆",
+            description=f"{author.mention}，你抽到了 **{waifu.display_name}** 作為你的老婆！",
+            color=discord.Color.from_rgb(255, 182, 193) # 粉紅色
+        )
+        # 顯示大頭像
+        avatar_url = waifu.display_avatar.url
+        embed.set_image(url=avatar_url)
+        return embed
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(WaifuCog(bot))
