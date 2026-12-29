@@ -1,0 +1,152 @@
+import discord
+from discord.ext import commands
+from discord import app_commands
+import os
+
+# 🖼️ 1. 在這裡設定「Nitro 禮物圖標」的本機檔案路徑
+NITRO_ICON_PATH = "assets/nitro.png"
+
+# 🖼️ 2. 在這裡設定「點擊後出現的 8 張圖片」路徑
+PRANK_IMAGES = {
+    "img1": "assets/prank1.png",
+    "img2": "assets/prank2.png",
+    "img3": "assets/prank3.png",
+    "img4": "assets/prank4.png",
+    "img5": "assets/prank1.gif",
+    "img6": "assets/prank2.gif",
+    "img7": "assets/prank3.gif",
+    "img8": "assets/prank4.gif",
+}
+
+
+class FakeNitroView(discord.ui.View):
+    def __init__(self, message_text: str, image_path: str, target_user: discord.Member = None):
+        super().__init__(timeout=None)
+        self.message_text = message_text
+        self.image_path = image_path
+        self.target_user = target_user
+        self.claimed = False
+
+    @discord.ui.button(label="接受", style=discord.ButtonStyle.success)
+    async def accept_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        # 如果有指定贈送對象，限制只有該對象可以點擊（想開放所有人點擊可刪除此段）
+        if self.target_user and interaction.user.id != self.target_user.id:
+            await interaction.response.send_message(
+                f"❌ 這份禮物是專門送給 {self.target_user.mention} 的，你不能偷領喔！",
+                ephemeral=True
+            )
+            return
+
+        if self.claimed:
+            await interaction.response.send_message("獎勵已被領取", ephemeral=True)
+            return
+
+        self.claimed = True
+
+        # 1. 將原訊息的按鈕變成灰色失效狀態
+        button.disabled = True
+        button.label = "已領取"
+        button.style = discord.ButtonStyle.secondary
+        await interaction.response.edit_message(view=self)
+
+        # 2. 建立要私訊給點擊者的 Embed 卡片
+        prank_embed = discord.Embed(
+            title=self.message_text,
+            description=f"你領取了來自 **{interaction.guild.name}** 的 Nitro 贈禮...",
+            color=0xFF4757
+        )
+
+        # 3. 嘗試發送私訊（DM）給按下按鈕的人
+        try:
+            if os.path.exists(self.image_path):
+                filename = os.path.basename(self.image_path)
+                file = discord.File(self.image_path, filename=filename)
+                prank_embed.set_image(url=f"attachment://{filename}")
+                await interaction.user.send(embed=prank_embed, file=file)
+            else:
+                prank_embed.set_footer(text=f"找不到圖片檔案：{self.image_path}")
+                await interaction.user.send(embed=prank_embed)
+
+        except discord.Forbidden:
+            # 防呆機制：如果對方設定「不接收伺服器成員私訊」，改用只有他看得到的頻道訊息發送
+            if os.path.exists(self.image_path):
+                filename = os.path.basename(self.image_path)
+                file = discord.File(self.image_path, filename=filename)
+                prank_embed.set_image(url=f"attachment://{filename}")
+                await interaction.followup.send(embed=prank_embed, file=file, ephemeral=True)
+            else:
+                await interaction.followup.send(embed=prank_embed, ephemeral=True)
+
+
+class FakeNitroCog(commands.Cog):
+    def __init__(self, bot: commands.Bot):
+        self.bot = bot
+
+    @app_commands.command(name="假nitro哈哈哈", description="發送一個假 Nitro 訂閱贈禮來整朋友")
+    @app_commands.describe(
+        content="點擊「接受」按鈕後要顯示的整人內文",
+        image="選擇點擊按鈕後要出現的圖片",
+        target="選擇要贈送給誰（可留空，不選代表送給大家）"
+    )
+    @app_commands.choices(image=[
+        app_commands.Choice(name="國王大笑", value="img1"),
+        app_commands.Choice(name="哥布林嘲諷", value="img2"),
+        app_commands.Choice(name="小丑", value="img3"),
+        app_commands.Choice(name="貓咪嘲笑", value="img4"),
+        app_commands.Choice(name="電搖", value="img5"),
+        app_commands.Choice(name="瑞克搖", value="img6"),
+        app_commands.Choice(name="kekw", value="img7"),
+        app_commands.Choice(name="哥布林嘲諷動態版", value="img8"),
+    ])
+    @app_commands.guild_only()
+    async def send_fake_nitro(
+        self,
+        interaction: discord.Interaction,
+        content: str = "哈哈，你被騙了 ❤️",
+        image: app_commands.Choice[str] = None,
+        target: discord.Member = None
+    ):
+        selected_key = image.value if image else "img1"
+        image_path = PRANK_IMAGES.get(selected_key, "assets/prank1.png")
+
+        embed = discord.Embed(
+            title="你收到了一份訂閱贈禮！",
+            color=0x2B2D31
+        )
+
+        if target:
+            outside_text = target.mention
+            embed.description = f"**{interaction.user.display_name}** 贈送 {target.mention} **nitro 為期 1 個月！**"
+        else:
+            outside_text = None
+            embed.description = f"**{interaction.user.display_name}** 贈送你 **nitro 為期 1 個月！**"
+
+        # 讀取本機的 Nitro 圖標檔案並綁定到 Embed 右側縮圖
+        icon_file = None
+        if os.path.exists(NITRO_ICON_PATH):
+            icon_filename = os.path.basename(NITRO_ICON_PATH)
+            icon_file = discord.File(NITRO_ICON_PATH, filename=icon_filename)
+            embed.set_thumbnail(url=f"attachment://{icon_filename}")
+
+        # 隱藏指令觸發紀錄
+        await interaction.response.send_message(
+            "✅ 假 Nitro 贈禮已偷偷發送到頻道中！",
+            ephemeral=True
+        )
+
+        # 發送全新獨立訊息（連同本機圖標一起上傳顯示）
+        view = FakeNitroView(
+            message_text=content,
+            image_path=image_path,
+            target_user=target
+        )
+        await interaction.channel.send(
+            content=outside_text,
+            embed=embed,
+            file=icon_file,
+            view=view
+        )
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(FakeNitroCog(bot))
