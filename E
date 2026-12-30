@@ -1,0 +1,871 @@
+import random                  
+import discord                 
+from discord import app_commands  
+from discord.ext import commands 
+
+class ChineseView(discord.ui.View):
+
+    def __init__(self, answer_pos, cog, author: discord.User, score=0, count=0):
+        super().__init__(timeout=120)
+
+        self.answer_pos = answer_pos
+        self.cog = cog
+        self.author = author  # ⬅️ 牢牢記住發起斜線指令的人
+        self.score = score
+        self.count = count 
+        self.message = None
+
+        for i in range(1, 5):
+            button = discord.ui.Button(
+                label=f"{i}️⃣",
+                custom_id=str(i)
+            )
+            button.callback = self.check_answer
+            self.add_item(button)
+
+    # 關鍵：加入身分檢查，非原作者點擊會彈出悄悄話，不跳出紅色驚嘆號
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author.id:
+            return True
+        
+        await interaction.response.send_message("❌ 這是別人的國文測驗，你不能幫他寫喔！", ephemeral=True)
+        return False
+
+    async def check_answer(self, interaction: discord.Interaction):
+        try:
+            self.stop()
+
+            raw_id = interaction.data.get("custom_id", "0")
+            choice = int("".join(filter(str.isdigit, raw_id)))
+
+            if choice == self.answer_pos:
+                self.score += 1
+            self.count += 1
+
+            if self.count >= 10: 
+                if self.score == 10: a = "太厲害了"
+                elif self.score == 9: a = "就差一點點了"
+                elif self.score == 8: a = "還不錯"
+                else: a = "有待加強"
+                
+                embed = discord.Embed(title="國文測驗結果", color=discord.Color.red())
+                embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+                embed.add_field(name="評語", value=a, inline=False)
+                    
+                await interaction.response.edit_message(content=None, embed=embed, view=None)
+                return
+
+            # ⬅️ 產生下一題時，把儲存的 author 一併帶入
+            text, view = self.cog.create_chinese_question(self.score, self.count, author=self.author)
+
+            if interaction.message:
+                view.message = interaction.message
+            else:
+                view.message = await interaction.original_response()
+            
+            await interaction.response.edit_message(content=text, view=view)
+
+        except Exception as e:
+            import traceback
+            error_msg = traceback.format_exc()
+            await interaction.channel.send(f"❌ **程式內部發生錯誤：**\n```python\n{error_msg}\n```")
+
+    async def on_timeout(self):
+        if self.count >= 10:
+            return
+
+        if self.score == 10: a = "太厲害了"
+        elif self.score == 9: a = "就差一點點了"
+        elif self.score == 8: a = "還不錯"
+        else: a = "有待加強"
+        
+        embed = discord.Embed(title="時間到", color=discord.Color.red())
+        embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+        embed.add_field(name="評語", value=a, inline=False)       
+
+        if self.message:
+            try:
+                await self.message.edit(content=None, embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+class ScienceView(discord.ui.View):
+
+    # 1. ⚠️ 初始化加入 author 參數並儲存
+    def __init__(self, answer_pos, cog, author: discord.User, score=0, count=0):
+        super().__init__(timeout=120)
+
+        self.answer_pos = answer_pos
+        self.cog = cog
+        self.author = author  # ⬅️ 牢牢記住發起斜線指令的人
+        self.score = score
+        self.count = count 
+        self.message = None
+
+        for i in range(1, 5):
+            button = discord.ui.Button(
+                label=f"{i}️⃣",   
+                custom_id=str(i)
+            )
+            button.callback = self.check_answer
+            self.add_item(button)
+
+    # 2. ⚠️ 關鍵身分檢查：只允許原作者點擊，其他人彈出悄悄話
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author.id:
+            return True
+        
+        await interaction.response.send_message("❌ 這是別人的自然測驗，你不能幫他寫喔！", ephemeral=True)
+        return False
+
+    async def check_answer(self, interaction: discord.Interaction):
+        try:
+            self.stop()
+
+            raw_id = interaction.data.get("custom_id", "0")
+            choice = int("".join(filter(str.isdigit, raw_id)))
+
+            if choice == self.answer_pos:
+                self.score += 1
+            self.count += 1
+
+            # ─── 情況 A：滿 10 題結算 ───
+            if self.count >= 10: 
+                if self.score == 10: a = "太厲害了"
+                elif self.score == 9: a = "就差一點點了"
+                elif self.score == 8: a = "還不錯"
+                else: a = "有待加強"
+                
+                embed = discord.Embed(title="自然測驗結果", color=discord.Color.green())
+                embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+                embed.add_field(name="評語", value=a, inline=False)
+                    
+                await interaction.response.edit_message(content=None, embed=embed, view=None)
+                return
+
+            # 3. ⚠️ 關鍵修正：產生下一題時，要把 author 一併接力帶入！
+            text, view = self.cog.create_science_question(self.score, self.count, author=self.author)
+
+            if interaction.message:
+                view.message = interaction.message
+            else:
+                view.message = await interaction.original_response()
+            
+            await interaction.response.edit_message(content=text, view=view)
+
+        except Exception as e:
+            import traceback
+            error_msg = traceback.format_exc()
+            await interaction.channel.send(f"❌ **程式內部發生錯誤：**\n```python\n{error_msg}\n```")
+
+    async def on_timeout(self):
+        if self.count >= 10:
+            return
+
+        if self.score == 10: a = "太厲害了"
+        elif self.score == 9: a = "就差一點點了"
+        elif self.score == 8: a = "還不錯"
+        else: a = "有待加強"
+        
+        embed = discord.Embed(title="時間到", color=discord.Color.green())
+        embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+        embed.add_field(name="評語", value=a, inline=False)       
+
+        if self.message:
+            try:
+                await self.message.edit(content=None, embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+class EnglishView(discord.ui.View):
+
+    # 1. ⚠️ 初始化加入 author 參數並儲存
+    def __init__(self, answer_pos, cog, author: discord.User, score=0, count=0):
+        super().__init__(timeout=120)
+
+        self.answer_pos = answer_pos
+        self.cog = cog
+        self.author = author  # ⬅️ 牢牢記住發起斜線指令的人
+        self.score = score
+        self.count = count 
+        self.message = None
+
+        for i in range(1, 5):
+            button = discord.ui.Button(
+                label=f"{i}️⃣",
+                custom_id=str(i)
+            )
+            button.callback = self.check_answer
+            self.add_item(button)
+
+    # 2. ⚠️ 關鍵身分檢查：只允許原作者點擊，其他人彈出悄悄話
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author.id:
+            return True
+        
+        await interaction.response.send_message("❌ 這是別人的英語測驗，你不能幫他寫喔！", ephemeral=True)
+        return False
+
+    async def check_answer(self, interaction: discord.Interaction):
+        try:
+            self.stop()
+
+            raw_id = interaction.data.get("custom_id", "0")
+            choice = int("".join(filter(str.isdigit, raw_id)))
+
+            if choice == self.answer_pos:
+                self.score += 1
+            self.count += 1
+
+            # ─── 情況 A：滿 10 題結算 ───
+            if self.count >= 10: 
+                if self.score == 10: a = "太厲害了"
+                elif self.score == 9: a = "就差一點點了"
+                elif self.score == 8: a = "還不錯"
+                else: a = "有待加強"
+                
+                embed = discord.Embed(title="英語測驗結果", color=discord.Color.gold())
+                embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+                embed.add_field(name="評語", value=a, inline=False)
+                    
+                await interaction.response.edit_message(content=None, embed=embed, view=None)
+                return
+
+            # 3. ⚠️ 關鍵修正：產生下一題時，要把 author 一併接力帶入！
+            text, view = self.cog.create_english_question(self.score, self.count, author=self.author)
+
+            if interaction.message:
+                view.message = interaction.message
+            else:
+                view.message = await interaction.original_response()
+            
+            await interaction.response.edit_message(content=text, view=view)
+
+        except Exception as e:
+            import traceback
+            error_msg = traceback.format_exc()
+            await interaction.channel.send(f"❌ **程式內部發生錯誤：**\n```python\n{error_msg}\n```")
+
+    async def on_timeout(self):
+        if self.count >= 10:
+            return
+
+        if self.score == 10: a = "太厲害了"
+        elif self.score == 9: a = "就差一點點了"
+        elif self.score == 8: a = "還不錯"
+        else: a = "有待加強"
+        
+        embed = discord.Embed(title="時間到", color=discord.Color.gold())
+        embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+        embed.add_field(name="評語", value=a, inline=False)       
+
+        if self.message:
+            try:
+                await self.message.edit(content=None, embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+class SocialView(discord.ui.View):
+
+    # 1. ⚠️ 初始化加入 author 參數並儲存
+    def __init__(self, answer_pos, cog, author: discord.User, score=0, count=0):
+        super().__init__(timeout=120)
+
+        self.answer_pos = answer_pos
+        self.cog = cog
+        self.author = author  # ⬅️ 牢牢記住發起斜線指令的人
+        self.score = score
+        self.count = count 
+        self.message = None
+
+        for i in range(1, 5):
+            button = discord.ui.Button(
+                label=f"{i}️⃣",
+                custom_id=str(i)
+            )
+            button.callback = self.check_answer
+            self.add_item(button)
+
+    # 2. ⚠️ 關鍵身分檢查：只允許原作者點擊，其他人彈出悄悄話
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author.id:
+            return True
+        
+        await interaction.response.send_message("❌ 這是別人的社會測驗，你不能幫他寫喔！", ephemeral=True)
+        return False
+
+    async def check_answer(self, interaction: discord.Interaction):
+        try:
+            self.stop()
+
+            raw_id = interaction.data.get("custom_id", "0")
+            choice = int("".join(filter(str.isdigit, raw_id)))
+
+            if choice == self.answer_pos:
+                self.score += 1
+            self.count += 1
+
+            # ─── 情況 A：滿 10 題結算 ───
+            if self.count >= 10: 
+                if self.score == 10: a = "太厲害了"
+                elif self.score == 9: a = "就差一點點了"
+                elif self.score == 8: a = "還不錯"
+                else: a = "有待加強"
+                
+                embed = discord.Embed(title="社會測驗結果", color=discord.Color.orange())
+                embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+                embed.add_field(name="評語", value=a, inline=False)
+                    
+                await interaction.response.edit_message(content=None, embed=embed, view=None)
+                return
+
+            # 3. ⚠️ 關鍵修正：產生下一題時，要把 author 一併接力帶入！
+            text, view = self.cog.create_social_question(self.score, self.count, author=self.author)
+
+            if interaction.message:
+                view.message = interaction.message
+            else:
+                view.message = await interaction.original_response()
+            
+            await interaction.response.edit_message(content=text, view=view)
+
+        except Exception as e:
+            import traceback
+            error_msg = traceback.format_exc()
+            await interaction.channel.send(f"❌ **程式內部發生錯誤：**\n```python\n{error_msg}\n```")
+
+    async def on_timeout(self):
+        if self.count >= 10:
+            return
+
+        if self.score == 10: a = "太厲害了"
+        elif self.score == 9: a = "就差一點點了"
+        elif self.score == 8: a = "還不錯"
+        else: a = "有待加強"
+        
+        embed = discord.Embed(title="時間到", color=discord.Color.orange())
+        embed.add_field(name="總分", value=f"{self.score}/10", inline=False)
+        embed.add_field(name="評語", value=a, inline=False)       
+
+        if self.message:
+            try:
+                await self.message.edit(content=None, embed=embed, view=None)
+            except discord.HTTPException:
+                pass
+
+class MathView(discord.ui.View):
+
+    def __init__(self, answer_pos, cog, author: discord.User, score=0, count=0):
+        super().__init__(timeout=120)
+
+        self.answer_pos = answer_pos
+        self.cog = cog
+        self.author = author  # 牢牢記住發起斜線指令的人
+        self.score = score
+        self.count = count 
+        self.message = None
+
+        for i in range(1, 5):
+            button = discord.ui.Button(
+                label=str(i),
+                style=discord.ButtonStyle.primary,                
+                custom_id=str(i)
+            )
+            button.callback = self.check_answer
+            self.add_item(button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.author.id:
+            return True
+        
+        await interaction.response.send_message("❌ 這是別人的數學測驗，你不能幫他寫喔！", ephemeral=True)
+        return False
+
+    async def check_answer(self, interaction: discord.Interaction):
+        try:
+            self.stop()
+
+            raw_id = interaction.data.get("custom_id", "0")
+            choice = int("".join(filter(str.isdigit, raw_id)))
+
+            if choice == self.answer_pos:
+                self.score += 1
+            self.count += 1
+
+            if self.count >= 10: 
+                if self.score == 10: a = "太厲害了"
+                elif self.score >= 8: a = "就差一點點了"
+                elif self.score >= 6: a = "還不錯"
+                else: a = "有待加強"
+                
+                embed = discord.Embed(title="數學測驗結果", color=discord.Color.blue())
+                embed.add_field(name="總分", value=f" {self.score} / 10 分", inline=False)
+                embed.add_field(name="評語", value=a, inline=False)
+                    
+                await interaction.response.edit_message(content=None, embed=embed, view=None)
+                return
+
+            # 接力產生下一題，帶入 author=self.author
+            text, view = self.cog.create_math_question(self.score, self.count, author=self.author)
+
+            if interaction.message:
+                view.message = interaction.message
+            else:
+                view.message = await interaction.original_response()
+            
+            await interaction.response.edit_message(content=text, view=view)
+
+        except Exception as e:
+            import traceback
+            error_msg = traceback.format_exc()
+            await interaction.channel.send(f"❌ **程式內部發生錯誤：**\n```python\n{error_msg}\n```")
+
+    async def on_timeout(self):
+        if self.message:
+            try:
+                await self.message.edit(content="答題時間到！測驗已結束。", view=None)
+            except Exception:
+                pass
+
+
+
+                
+class Funny(commands.Cog):
+
+    def __init__(self, client: commands.Bot):
+        self.client = client
+        self.score = 0
+
+      
+    @app_commands.command(name="8ball", description="水晶球占卜")
+    async def ball8_0(self, interaction: discord.Interaction, question: str = None):
+        if question is None:
+            await interaction.response.send_message("無效指令🤦,請輸入問題🤷")
+            return
+
+        responses = [
+            "那是絕對的！", "毫無疑問，是的。", "你可以非常確定。",
+            "跡象顯示會成功！", "我的答案 is 是的。", "現在很難看清，晚點再試試吧。",
+            "最好現在不要告訴你。", "無法預測，請重新集中精神再問一次。",
+            "這是一個祕密。", "我的看法是不行。", "答案是否定的。",
+            "勸你不要抱太大希望。", "絕對不可能！", "想得美喔～"
+        ]
+
+        answer = random.choice(responses)
+
+        embed = discord.Embed(
+            title="8ball",
+            color=discord.Color.red(),  
+        )
+        embed.add_field(name="`question`", value=question, inline=False)
+        embed.add_field(name="`answer`", value=answer, inline=False)
+
+        await interaction.response.send_message(embed=embed)
+
+    @app_commands.command(name="joke",description="講一個笑話")
+    async def joke_0(self, interaction: discord.Interaction):
+        joker_list = [ 
+            "為什麼工程師不喜歡大自然？因為那裡有太多bug了。",
+            "皮卡丘打贏比賽後變成了什麼？皮卡兵。",
+            "什麼動物最容易被騙？猩猩，因為牠們常常被「黑」。",
+            "哪種水果最忙？芒果，因為牠每天都在忙。",
+            "巧克力跟薯條打架，誰會贏？巧克力，因為巧克「力」大。",
+            "為什麼海綿寶寶沒有工作？因為他被「洗」掉了。",
+            "哪種植物最老實？芭樂，因為芭樂「不說謊」。",
+            "小明理了頭髮，隔天大家都叫他小亮，因為他「明」落「亮」出。",
+            "什麼車最長？塞車。",
+            "為什麼筷子比湯匙更聰明？因為筷子會「夾」，湯匙只會「舀」。",
+            "兩隻鳥在電線桿上聊天，突然一隻掉下去了，為什麼？印證另一隻跟牠說：『我們「指」著對方說笑話吧。』",
+            "字母A到Z，哪兩個字母最難相處？X和Y，因為他們總是在找未知數。",
+            "為什麼北極熊不吃企鵝？因為一個在北極，一個在南極。",
+            "煎蛋對熟蛋說了什麼？『你太熟了，我跟你不熟。』",
+            "什麼水不能喝？薪水。",
+            "鹽巴和糖打架，誰會輸？鹽巴，因為他會被「融化」。",
+            "為什麼考卷寫完要檢查？因為「查」字有十個口，比較安全。",
+            "哪種恐龍最愛乾淨？洗手龍。",
+            "哪一個英文字母最神氣？A，因為它是第一名。",
+            "為什麼貓咪不喜歡玩電腦？因為牠們怕滑鼠。"
+        ]
+        jib = random.choice(joker_list)
+        await interaction.response.send_message(jib)
+
+    @app_commands.command(name="chinese_test", description="出一份國文測驗考你")
+    async def chinese(self, interaction: discord.Interaction):
+        text, view = self.create_chinese_question(score=0, count=0, author=interaction.user)
+        
+        await interaction.response.send_message(content=text, view=view)
+        view.message = await interaction.original_response()
+
+    def create_chinese_question(self, score=0, count=0, author=None):
+        ad = [
+            "下列哪一組字的讀音完全相同？\n(A) 塑／溯 \n(B) 紈／剜 \n(C) 璀／摧 \n(D) 諏／謅", # 0 (1C) -> 答案 3
+            "下列哪一個句子沒有錯別字？\n(A) 他依然氣定神閒 \n(B) 流於紙上判兵 \n(C) 結果作繭自負 \n(D) 令人賞心烈目", # 1 (2A) -> 答案 1
+            "下列哪一個詞語使用最恰當？\n(A) 交情膠漆自處 \n(B) 作風雷厲風行 \n(C) 期期艾艾地侃侃而談 \n(D) 現場交通萬人空巷", # 2 (3B) -> 答案 2
+            "「小明在工作上總是抱著□□□□的態度，不肯腳踏實地。」空格應填？\n(A) 循規蹈矩 \n(B) 投機取巧 \n(C) 刻苦耐勞 \n(D) 游刃有餘", # 3 (4B) -> 答案 2
+            "下列「 」中的字，何者不是指真正的顏色？\n(A) 「赤」手空拳 \n(B) 「白」瞪著眼 \n(C) 青紅「皂」白 \n(D) 「綠」草如茵", # 4 (5B) -> 答案 2
+            "下列哪一個字的讀音與其他三者不同？\n(A) 呱呱墜地 \n(B) 頂呱呱 \n(C) 掌聲呱呱 \n(D) 呱呱叫", # 5 (6A) -> 答案 1
+            "下列何者與「差強人意」的意思最接近？\n(A) 差勁透頂 \n(B) 強人所難 \n(C) 大失所望 \n(D) 尚可滿意", # 6 (7D) -> 答案 4
+            "句法長短不一，必須依照「詞牌」平仄填寫的文學體裁是？\n(A) 近體詩 \n(B) 古詩 \n(C) 詞 \n(D) 現代詩", # 7 (8C) -> 答案 3
+            "享有「青蓮居士」美譽的唐代大詩人是誰？\n(A) 杜甫 \n(B) 王維 \n(C) 李白 \n(D) 白居易", # 8 (9C) -> 答案 3
+            "下列關於古典小說主角的配對，何者正確？\n(A) 《西遊記》—孫悟空 \n(B) 《三國演義》—宋江 \n(C) 《水滸傳》—賈寶玉 \n(D) 《紅樓夢 Fair》—劉備", # 9 (10A) -> 答案 1
+            "書信中，寫給自己父母的提稱語應該用什麼？\n(A) 鈞鑒 \n(B) 膝下 \n(C) 大啟 \n(D) 雙鑑", # 10 (11B) -> 答案 2
+            "向他人介紹「自己的弟弟」時，正確的謙稱 is？\n(A) 令弟 \n(B) 舍弟 \n(C) 小弟 \n(D) 愚弟", # 11 (12B) -> 答案 2
+            "「歲寒三友」指的是哪三種植物？\n(A) 梅、蘭、竹 \n(B) 梅、竹、菊 \n(C) 松、竹、梅 \n(D) 松、竹、菊", # 12 (13C) -> 答案 3
+            "中國歷史上被尊稱為「詩聖」，且憂國憂民的詩人是？\n(A) 李白 \n(B) 杜甫 \n(C) 白居易 \n(D) 陸游", # 13 (14B) -> 答案 2
+            "「當街燈亮起來向村莊道過晚安」這句話使用了什麼修辭？\n(A) 譬喻 \n(B) 誇張 \n(C) 擬人 \n(D) 借代", # 14 (15C) -> 答案 3
+            "下列哪一個選項的結構與「山明水秀」相同？\n(A) 鳥語花香 \n(B) 借屍還魂 \n(C) 驚天動地 \n(D) 既往不咎", # 15 (16A) -> 答案 1
+            "「直到凌晨三點，他都還醒著沒睡。」這句話犯了什麼缺點？\n(A) 語意矛盾 \n(B) 詞彙贅餘 \n(C) 顛倒因果 \n(D) 錯用成語", # 16 (17B) -> 答案 2
+            "孟子說「乍見孺子將入於井，皆有怵惕惻隱之心」，這種心境是源自什麼？\n(A) 討好父母 \n(B) 追求名聲 \n(C) 天生本性 \n(D) 討厭哭聲", # 17 (18C) -> 答案 3
+            "蘇軾《記承天寺夜遊》：「庭下如積水空明，蓋竹柏影也。」主要在描寫什麼？\n(A) 庭院淹水 \n(B) 清澈月光 \n(C) 水池生態 \n(D) 暴雨來襲", # 18 (19B) -> 答案 2
+            "下列哪一個「 」中的字音，兩兩相同？\n(A) 滄「海」一粟／「每」下愈況\n(B) 瑕「疵」必報／睚「眥」必報\n(C) 趨之若「鶩」／心無旁「騖」\n(D) 「誆」騙世人／「逛」街購物", # 19 (20C) -> 答案 3
+            "下列文句，何者沒有錯別字？\n(A) 他做人光明磊落，絕不搞背後小動作。\n(B) 既然犯了錯，就要勇於承擔，不要推脫。\n(C) 他在比賽中大顯身手，令人讚嘆不絕。\n(D) 他的成積名列前茅，是大家學習的榜樣。", # 20 (21A) -> 答案 1
+            "下列各組「 」中的字，何者字義相同？\n(A) 唯利「死」圖／廷尉當「是」也\n(B) 孤帆遠「影」碧山盡／蓋竹柏「影」也\n(C) 出「奇」制勝／不足為「奇」\n(D) 吾「馬」賴柔／兵「馬」倥傯", # 21 (22D) -> 答案 4
+            "「初唐四傑」是指哪四位文學家？\n(A) 李白、杜甫、白居易、元稹\n(B) 王勃、楊炯、盧照鄰、駱賓王\n(C) 韓愈、柳宗元、歐陽修、蘇軾\n(D) 蘇洵、蘇軾、蘇轍、曾鞏", # 22 (23B) -> 答案 2
+            "「新婚」的柬帖或匾額，最適當的題辭是？\n(A) 杏林春暖\n(B) 近悅遠來\n(C) 鸞鳳和鳴\n(D) 高朋滿座", # 23 (24C) -> 答案 3
+            "「孤帆遠影碧山盡，唯見長江天際流。」這兩句詩所表達的情感主要為何？\n(A) 懷才不遇的憤慨\n(B) 依依不捨的友誼\n(C) 讚嘆山水的美景\n(D) 歲月流逝的感傷", # 24 (25B) -> 答案 2
+            "下列哪一組「 」中的字，其讀音完全相同？\n(A) 「塑」膠／追「溯」 \n(B) 「璀」璨／「摧」毀 \n(C) 「紈」褲子弟／「剜」肉補瘡 \n(D) 諮「諏」善道／胡說「謅」", # aa[0] -> B (2)
+            "下列哪一個句子中，完全沒有錯別字？\n(A) 經過多次失敗，他依然氣定神閒 \n(B) 這種不切實際的計畫，只是紙上判兵 \n(C) 如果不聽勸告，最後只會作繭自負 \n(D) 這裡的風景美不勝收，令人賞心烈目", # aa[1] -> A (1)
+            "下列文句「 」中的成語，何者使用最恰當？\n(A) 他們兩人「交情膠漆」，一見面就吵架 \n(B) 新官上任後，做風「雷厲風行」地整頓風氣 \n(C) 他在講台上「期期艾艾」地侃侃而談 \n(D) 百貨公司週年慶，現場交通「萬人空巷」", # aa[2] -> B (2)
+            "「小明在工作上總是抱著□□□□的態度，不肯腳踏實地。」空格內最適合填入哪一個詞語？\n(A) 循規蹈矩 \n(B) 投機取巧 \n(C) 刻苦耐勞 \n(D) 游刃有餘", # aa[3] -> B (2)
+            "下列「 」中的顏色字，何者是指「真正的顏色」？\n(A) 他們兩人打得火熱，外人根本分不清青紅「皂」白 \n(B) 他「白」瞪著眼，一句話也說不出來 \n(C) 為了生活，他只好「赤」手空拳獨自到外地打拼 \n(D) 春天到了，山坡上「綠」草如茵非常美麗", # aa[4] -> D (4)
+            "下列哪一個「呱」字的讀音與其他三者不同？\n(A) 「呱」呱墜地 \n(B) 頂「呱」「呱」 \n(C) 掌聲「呱」「呱」 \n(D) 「呱」「呱」叫", # aa[5] -> A (1)
+            "古代數字常常代表虛數（形容多或少），而非真實數量。下列文句中的數字，何者是指「真正的數量」？\n(A) 軍書十二卷，「卷卷」有爺名 \n(B) 「三」思而後行 \n(C) 他做事總是「三」心二意 \n(D) 貨比「三」家不吃虧", # aa[6] -> A (1)
+            "小明今年剛好滿 20 歲，在古代的年齡代稱中，他現在應該屬於下列哪一個時期？\n(A) 弱冠之年 \n(B) 而立之年 \n(C) 知命之年 \n(D) 志學之年", # aa[7] -> A (1)
+            "下列關於古代文學常識的敘述，何者「正確」？\n(A) 絕句每首固定為四句 \n(B) 律詩每首固定為十二句 \n(C) 新詩和古詩都必須嚴格押韻與對仗 \n(D) 宋詞的字數每句都要完全一樣", # aa[8] -> A (1)
+            "在書信語句中，如果寫信給自己的「親生父母」，信封上的啟封詞（請對方拆信的敬語）最適合使用下列何者？\n(A) 膝下 \n(B) 大啟 \n(C) 安啟 \n(D) 釣啟", # aa[9] -> C (3)
+            "下列哪一組「 」中的字，其讀音完全相同？\n(A) 「遏」止／諂「媚」 \n(B) 「悖」離／「勃」然大怒 \n(C) 「縝」密／「慎」重 \n(D) 「涸」轍之鮒／「錮」蔽", # ad[35] -> B (2)
+            "下列哪一個句子中，完全沒有錯別字？\n(A) 他的說法漏洞百出，根本流於無稽之談 \n(B) 這次計畫準備充份，一定能馬到成功 \n(C) 面對困難，我們絕對不能輕言放棄 \n(D) 他因為一時疏忽，落得身敗明裂的下場", # ad[36] -> C (3)
+            "下列文句「 」中的成語，何者使用最恰當？\n(A) 他的文章寫得極好，真可謂「罄竹難書」 \n(B) 兩家公司實力相當，「旗鼓相當」，競爭非常激烈 \n(C) 哥哥做錯事，弟弟卻「東施效顰」跟著學 \n(D) 他們兩人萍水相逢，已經是「青梅竹馬」的老朋友", # ad[37] -> B (2)
+            "「做學問必須要有□□□□的精神，不能一遇到挫折就半途而廢。」空格內最適合填入哪一個詞語？\n(A) 走馬看花 \n(B) 淺嚐輒止 \n(C) 持之以恆 \n(D) 得過且過", # ad[38] -> C (3)
+            "下列「 」中的數字，何者是指「實際的數量」？\n(A) 他們兩人為了小事爭吵，鬧得「雞犬不寧」 \n(B) 這座古蹟已經有「三百年」的歷史 \n(C) 讀書要懂得「舉一反三」，才能融會貫通 \n(D) 聽了他這番話，真讓人「茅塞頓開」", # ad[39] -> B (2)
+            "下列哪一個「便」字的讀音與其他三者不同？\n(A) 便宜行事 \n(B) 大腹便便 \n(C) 隨便 \n(D) 便利", # ad[40] -> B (2)
+            "在中國傳統節日中，下列哪一個節日的習俗活動與「登高、賞菊、插茱萸」最為相關？\n(A) 端午節 \n(B) 中秋節 \n(C) 重陽節 \n(D) 元宵節", # ad[41] -> C (3)
+            "古人常用借代的手法來使文句更生動。下列關於借代詞語的說明，何者「正確」？\n(A) 「祝融」借代為水災 \n(B) 「巾幗」借代為男子漢 \n(C) 「杜康」借代為美酒 \n(D) 「布衣」借代為達官顯貴", # ad[42] -> C (3)
+            "下列哪一組字常用於書信的「結尾祝賀語」，且最適合寫給「師長」？\n(A) 敬請 鈞安 \n(B) 順頌 時綏 \n(C) 即請 大安 \n(D) 恭請 籌安", # ad[43] -> A (1)
+            "關於古代文學常識的敘述，下列何者「正確」？\n(A) 詞又被稱為「詩餘」，其句子長短不一 \n(B) 唐代的新體詩稱為「古詩」，完全不限制字數 \n(C) 律詩每首固定為四句 \n(D) 現代新詩必須嚴格遵守平仄和對仗", # ad[44] -> A (1)
+            "「孤帆遠影碧山盡，唯見長江天際流。」這兩句詩所描寫的季節，與下列何者相同？\n(A) 瑤琴一曲來薰風 \n(B) 孤舟蓑笠翁，獨釣寒江雪 \n(C) 故人西辭黃鶴樓，煙花三月下揚州 \n(D) 霜葉紅於二月花", # ad[45] -> C (3)
+            "下列哪一個詞語「沒有」含有自謙（謙虛稱呼自己）的意思？\n(A) 鄙人 \n(B) 舍弟 \n(C) 犬子 \n(D) 令尊", # ad[46] -> D (4)
+            "下列哪一個「處」字的讀音與其他三者不同？\n(A) 處境 \n(B) 設身處地 \n(C) 辦事處 \n(D) 處罰", # ad[47] -> C (3)
+            "「山不在高，有仙則名；水不在深，有龍則靈。」這句話所展現的寫作修辭手法，最主要是下列何者？\n(A) 譬喻 \n(B) 誇張 \n(C) 排比 \n(D) 對偶", # ad[48] -> D (4)
+            "古人以天干地支紀時。請問清晨「上午 5 點到 7 點」這段時間，在古代稱為什麼時辰？\n(A) 子時 \n(B) 卯時 \n(C) 午時 \n(D) 酉時" # ad[49] -> B (2)
+        ]
+        x = random.choice(ad)
+        
+        # 💡 加入進度條提示文字
+        text = f"【第 {count + 1} / 10 題】\n{x}"
+        
+        if x == ad[1] or x == ad[5] or x == ad[9] or x == ad[15] or x == ad[20] or x == ad[26] or x == ad[30] or x == ad[31] or x == ad[32] or x == ad[33] or x == ad[43] or x == ad[44]:
+            r = 1  # 答案是 A (新增 43, 44)
+        elif x == ad[2] or x == ad[3] or x == ad[4] or x == ad[10] or x == ad[11] or x == ad[13] or x == ad[16] or x == ad[18] or x == ad[22] or x == ad[24] or x == ad[25] or x == ad[27] or x == ad[28] or x == ad[35] or x == ad[37] or x == ad[39] or x == ad[40] or x == ad[49]:
+            r = 2  # 答案是 B (新增 35, 37, 39, 40, 49)
+        elif x == ad[0] or x == ad[7] or x == ad[8] or x == ad[12] or x == ad[14] or x == ad[17] or x == ad[19] or x == ad[23] or x == ad[34] or x == ad[36] or x == ad[38] or x == ad[41] or x == ad[42] or x == ad[45] or x == ad[47]:
+            r = 3  # 答案是 C (新增 36, 38, 41, 42, 45, 47)
+        else:
+            r = 4  # 答案是 D (新增 46, 48)
+        view = ChineseView(r, self, author=author , score=score, count=count)
+        return text, view
+
+    @app_commands.command(name="science_test", description="出一份自然測驗考你")
+    async def science(self, interaction: discord.Interaction):
+        text, view = self.create_science_question(score=0, count=0, author=interaction.user)
+        
+        await interaction.response.send_message(content=text, view=view)
+        view.message = await interaction.original_response()
+
+    def create_science_question(self, score=0, count=0, author=None):
+        ag = [    
+            "下列藍綠菌能行光合作用自製養分，主要是因為其細胞內含有下列何者？\n(A) 葉綠體 \n(B) 葉綠素 \n(C) 線粒體 \n(D) 細胞核", # ad[0] -> B (2)
+            "小明吃晚餐時，將白米飯含在口中咀嚼一段時間後感覺到甜味。這主要是因為唾液中的酶將澱粉分解為什麼物質？\n(A) 葡萄糖 \n(B) 氨基酸 \n(C) 麥芽糖 \n(D) 脂肪酸", # ad[1] -> C (3)
+            "下列關於人體心臟與血管的敘述，何者正確？\n(A) 減壓外流的血液是由心房流向心室 \n(B) 微血管是物質交換的場所 \n(C) 動脈中皆流著鮮紅色的動脈血 \n(D) 靜脈管壁最厚，彈性最好", # ad[2] -> B (2)
+            "盲人可以用手指觸摸盲文（點字）來閱讀，這主要是利用皮膚上的哪一種感受器？\n(A) 觸覺感受器 \n(B) 痛覺感受器 \n(C) 冷覺感受器 \n(D) 熱覺感受器", # ad[3] -> A (1)
+            "人體在運動時呼吸會加快，這主要是因為血液中哪一種物質濃度增加，進而刺激腦幹的呼吸中樞？\n(A) 氧氣 \n(B) 二氧化碳 \n(C) 氮氣 \n(D) 葡萄糖", # ad[4] -> B (2)
+            "下列哪一種植物的感應現象，其表現原理與「細胞內含水量的改變（澎壓作用）」無關？\n(A) 含羞草受到觸碰時葉片閉合 \n(B) 捕蠅草捕捉昆蟲 \n(C) 酢醬草的夜間睡眠運動 \n(D) 綠豆芽朝向有光的方向生長", # ad[5] -> D (4)
+            "媽媽血型為 A 型，爸爸血型為 B 型，生下了一個 O 型的女兒。請問這對夫妻下一胎生出 O 型男孩的機率是多少？\n(A) 1/2 \n(B) 1/4 \n(C) 1/8 \n(D) 0", # ad[6] -> C (3)
+            "生態系中的物質可以循環利用，但下列何者在生態系中只能單向流動，無法循環利用？\n(A) 水 \n(B) 碳 \n(C) 能量 \n(D) 氮", # ad[7] -> C (3)
+            "將一小塊金屬鈉放入水中，鈉會浮在水面上劇烈反應並產生氣體。請問產生的氣體為何？\n(A) 氧氣 \n(B) 氫氣 \n(C) 二氧化碳 \n(D) 氯氣", # ad[8] -> B (2)
+            "下列哪一種現象屬於「化學變化」？\n(A) 水蒸氣凝結成露水 \n(B) 鐵釘在潮濕空氣中生鏽 \n(C) 冰塊受熱融化 \n(D) 食鹽溶解在水中", # ad[9] -> B (2)
+            "關於物質的狀態變化，固體直接變成氣體的過程稱為什麼？\n(A) 昇華 \n(B) 凝華 \n(C) 汽化 \n(D) 熔化", # ad[10] -> A (1)
+            "打雷時，我們總是先看到閃電，過了一會兒才聽到雷聲。這主要是因為什麼原因？\n(A) 光速遠大於音速 \n(B) 雷聲在空氣中傳播會變慢 \n(C) 閃電發生的地方比較近 \n(D) 人耳的反應比眼睛慢", # ad[11] -> A (1)
+            "把一支筷子斜插入裝水的玻璃杯中，從側面看會發現筷子在水面處好像折斷了。這是因為光發生了什麼現象？\n(A) 反射 \n(B) 折射 \n(C) 直進 \n(D) 色散", # ad[12] -> B (2)
+            "在寒冷的冬天觸摸室外的鐵椅 and 木椅，會覺得鐵椅比木椅冷。這主要是因為鐵的什麼性質比木頭大？\n(A) 比熱 \n(B) 溫度 \n(C) 導熱性 \n(D) 密度", # ad[13] -> C (3)
+            "化學反應中，催化劑（如二氧化錳）的主要功能是什麼？\n(A) 增加生成物的產量 \n(B) 改變反應的速率 \n(C) 提高反應物的濃度 \n(D) 提高反應的溫度", # ad[14] -> B (2)
+            "關於原子結構的敘述，下列何者正確？\n(A) 原子核帶負電 \n(B) 電子在原子核內 \n(C) 質子與中子質量大約相等 \n(D) 決定原子化學性質的是中子數", # ad[15] -> C (3)
+            "下列哪一種酸性溶液常被用來清洗金屬表面，且是胃液的主要成分？\n(A) 硫酸 \n(B) 硝酸 \n(C) 鹽酸 \n(D) 醋酸", # ad[16] -> C (3)
+            "撐傘出門時若突然刮起一陣大風，傘面往往會向上翻起（如菇狀）。這可以用哪一個科學原理來解釋？\n(A) 阿基米德原理 \n(B) 帕斯卡原理 \n(C) 白努利定律 \n(D) 牛頓第三運動定律", # ad[17] -> C (3)
+            "小車在水平地面上做等速度直線運動，此時小車在水平方向上的受力狀況為何？\n(A) 所受合力為零 \n(B) 推力一定大於摩擦力 \n(C) 只受到推力 \n(D) 只受到摩擦力", # ad[18] -> A (1)
+            "現行週期表是依照下列哪一個特徵的順序來排列元素的？\n(A) 原子量 \n(B) 密度 \n(C) 原子序（質子數） \n(D) 發現的先後順序", # ad[19] -> C (3)
+            "台灣地震頻繁，主要是因為台灣位於哪兩個板塊的交界處？\n(A) 太平洋板塊與歐亞板塊 \n(B) 菲律賓海板塊與歐亞板塊 \n(C) 北美洲板塊與太平洋板塊 \n(D) 印澳板塊與歐亞板塊", # ad[20] -> B (2)
+            "地球表面之所以有晝夜交替的現象，主要是因為地球有什麼運動？\n(A) 自轉 \n(B) 公轉 \n(C) 潮汐 \n(D) 板塊運動", # ad[21] -> A (1)
+            "下列哪一種大氣層區域，因為水氣和雜質極少、氣流平穩，最適合大型民航機在長途飛行時當作巡航高度？\n(A) 對流層 \n(B) 平流層 \n(C) 中間層 \n(D) 熱層（增溫層）", # ad[22] -> B (2)
+            "當發生「日食」現象時，太陽、地球、月球三者的相對位置應該是下列何者？\n(A) 地球在太陽與月球之間 \n(B) 月球在太陽與地球之間 \n(C) 太陽在地球與月球之間 \n(D) 三者成直角排列", # ad[23] -> B (2)
+            "海邊每天會有兩次滿潮與兩次乾潮，這種潮汐現象主要是受哪一個天體的引力影響最明顯？\n(A) 太陽 \n(B) 火星 \n(C) 月球 \n(D) 木星",  # ad[24] -> C (3)
+            "當我們將右手放入熱水中，左手放入冰水中，一分鐘後同時將兩手移入同一杯溫水中。此時兩手的感覺為何？\n(A) 兩手都覺得熱 \n(B) 右手覺得冷，左手覺得熱 \n(C) 右手覺得熱，左手覺得冷 \n(D) 兩手都覺得冷", # ad_new -> B (2)
+            "日常生活中常見的熱傳播方式有傳導、對流與輻射。請問在「真空」的太空中，太陽的熱能主要是透過哪一種方式傳播到地球？\n(A) 傳導 \n(B) 對流 \n(C) 輻射 \n(D) 折射", # ad_new -> C (3)
+            "小明將酵素加入特定溶液中進行實驗，若他想讓該酵素完全失去活性（再也無法恢復功能），應該採取下列哪一種做法？\n(A) 將溶液放入冰箱冷凍庫降溫 \n(B) 將溶液加熱至沸騰高溫 \n(C) 將溶液調成中性 \n(D) 將溶液加水稀釋", # ad_new -> B (2)
+            "植物的根部能吸收水分，主要是因為植物葉片行哪一種生理作用時，產生了強大的拉力，將水分由下往上運輸？\n(A) 光合作用 \n(B) 呼吸作用 \n(C) 蒸散作用 \n(D) 澎壓作用", # ad_new -> C (3)
+            "在乾淨的夜晚，我們看到的星星（恆星）之所以會一閃一閃地眨眼睛，主要是因為星光穿過地球大氣層時發生了什麼現象？\n(A) 光的反射 \n(B) 光的折射 \n(C) 光的直線傳播 \n(D) 光的光電效應", # ad_new -> B (2)
+            "廚房裡常用的食鹽（氯化鈉），在化學物質的分類上屬於下列哪一種？\n(A) 元素 \n(B) 化合物 \n(C) 混合物 \n(D) 鹼類", # ad_new -> B (2)
+            "天氣預報中常聽到「鋒面滯留」，當冷氣團與暖氣團勢均力敵、交界處幾乎不移動時，會形成下列哪一種鋒面，常為台灣梅雨季節帶來連續降雨？\n(A) 冷鋒 \n(B) 暖鋒 \n(C) 滯留鋒 \n(D) 囚錮鋒", # ad_new -> C (3)
+            "牛頓第一運動定律又稱為「慣性定律」。下列哪一種生活現象「無法」用慣性定律來解釋？\n(A) 汽車緊急煞車時，乘客身體向前傾 \n(B) 拍打衣服可以除去上面的灰塵 \n(C) 用力揮動雨傘可以甩掉傘面上的水滴 \n(D) 起跑時用力踩踏起跑架，身體可以向前衝", # ad_new -> D (4)
+            "日常生活中所使用到的電能，在發電廠主要是利用下列哪一個科學原理，將機械能（如水力、風力）轉化為電能？\n(A) 電流的熱效應 \n(B) 電流的磁效應 \n(C) 電磁感應 \n(D) 光電效應", # ad_new -> C (3)
+            "地球大氣層中的「臭氧層」對地球上的生命至關重要，它主要位於哪一個大氣分層中，負責吸收有害的紫外線？\n(A) 對流層 \n(B) 平流層 \n(C) 中間層 \n(D) 熱層", # ad_new -> B (2)
+            "綠色植物行光合作用釋放出的「氧氣」，其元素最初是來自於下列哪一種物質的分解？\n(A) 二氧化碳 \n(B) 水 \n(C) 葡萄糖 \n(D) 葉綠素", # ag[35] -> B (2)
+            "人體內哪一個器官是主要的消化與吸收器官，且表面具有許多微小的絨毛以增加吸收表面積？\n(A) 胃 \n(B) 大腸 \n(C) 小腸 \n(D) 食道", # ag[36] -> C (3)
+            "當我們不小心踩到鐵釘時，腳會立刻反射性地縮回，隨後才感覺到疼痛。請問這個「縮腳反射」的控制中樞在哪裡？\n(A) 大腦 \n(B) 脊髓 \n(C) 腦幹 \n(D) 小腦", # ag[37] -> B (2)
+            "醫院通常會要求孕婦進行定期產檢。如果想要直接觀察胎兒的發育外觀，通常會利用哪一種不具輻射線的波動技術？\n(A) X 光 \n(B) 超聲波 \n(C) 紫外線 \n(D) 伽馬射線", # ag[38] -> B (2)
+            "人在森林中散步會聞到淡淡的芬多精，並能遠遠看到大樹。請問星光、氣味傳播與染色劑在水中散開，皆屬於下列哪一種物理現象？\n(A) 擴散現象 \n(B) 滲透現象 \n(C) 蒸發現象 \n(D) 凝聚現象", # ag[39] -> A (1)
+            "將藍色石蕊試紙放入某液體中，試紙顏色完全不變（依然是藍色）。請問該液體的酸鹼性絕對「不可能是」下列何者？\n(A) 酸性 \n(B) 中性 \n(C) 鹼性 \n(D) 強鹼性", # ag[40] -> A (1)
+            "冬天從嘴巴呼出的氣體會變成白霧，除濕機水箱裡會積水。請問這些生活現象在物質狀態變化上都屬於下列何者？\n(A) 熔化 \n(B) 汽化 \n(C) 凝結 \n(D) 昇華", # ag[41] -> C (3)
+            "日常生活中常用酒精來消毒。當我們把酒精擦在皮膚上時，會感覺到一陣冰涼，這主要是因為酒精發生了什麼過程？\n(A) 蒸發吸熱 \n(B) 凝固放熱 \n(C) 液化吸熱 \n(D) 昇華放熱", # ag[42] -> A (1)
+            "電影院的牆壁表面通常都做得非常凹凸不平，或者掛上厚重的布幔。這在聲學上的主要目的是什麼？\n(A) 增強聲音的折射 \n(B) 減少聲音的反射（消除迴聲） \n(C) 提高聲音的音調 \n(D) 加快聲音的傳播速度", # ag[43] -> B (2)
+            "雨後天空出現的彩虹絢麗奪目。請問彩虹的形成，主要是因為太陽光在小水滴中發生了哪兩種光學現象？\n(A) 直進與吸收 \n(B) 反射與折射（色散） \n(C) 散射與干涉 \n(D) 繞射與偏振", # ag[44] -> B (2)
+            "當我們用塑膠襯墊摩擦頭髮後，襯墊可以吸引小紙片。這種因為摩擦而產生的電荷吸引現象，科學上稱為什麼？\n(A) 電磁感應 \n(B) 電流熱效應 \n(C) 靜電現象 \n(D) 磁化現象", # ag[45] -> C (3)
+            "夜晚我們仰望星空，看到的「北極星」幾乎不會隨著時間改變位置。這主要是因為北極星恰好位於哪裡？\n(A) 地球公轉軌道的正上方 \n(B) 地球自轉軸延伸指向的北天極附近 \n(C) 太陽系的最中心點 \n(D) 離地球最近的恆星軌道上", # ag[46] -> B (2)
+            "台灣九份地區早期因為盛產哪一種貴重金屬礦產而繁榮一時，形成了獨特的山城淘金文化？\n(A) 煤礦 \n(B) 銅礦 \n(C) 金礦 \n(D) 鐵礦", # ag[47] -> C (3)
+            "高壓氣團通常會帶來晴朗穩定的天氣。當夏季「太平洋高壓」強勢籠罩台灣上空時，台灣最容易出現下列哪一種天氣特徵？\n(A) 連日陰雨連綿 \n(B) 寒風刺骨 \n(C) 晴朗炎熱與午後雷陣雨 \n(D) 下雪與冰雹", # ag[48] -> C (3)
+            "在漫長的地球歷史中，科學家發現恐龍大約在 6500 萬年前的大滅絕事件中消失。請問恐龍是屬於哪一個地質年代的主宰生物？\n(A) 古生代 \n(B) 中生代 \n(C) 新生代 \n(D) 前寒武紀" # ag[49] -> B (2)
+        ]
+
+        x = random.choice(ag)
+
+        text = f"【第 {count + 1} / 10 題】\n{x}"
+
+        if x in [ag[3], ag[10], ag[11], ag[18], ag[21], ag[39], ag[40], ag[42]]:
+            r = 1  # 答案是 A (新加入 39, 40, 42)
+        elif x in [ag[0], ag[2], ag[4], ag[8], ag[9], ag[12], ag[14], ag[20], ag[22], ag[23], ag[25], ag[27], ag[29], ag[30], ag[34], ag[35], ag[37], ag[38], ag[43], ag[44], ag[46], ag[49]]:
+            r = 2  # 答案是 B (新加入 35, 37, 38, 43, 44, 46, 49)
+        elif x in [ag[1], ag[6], ag[7], ag[13], ag[15], ag[16], ag[17], ag[19], ag[24], ag[26], ag[28], ag[31], ag[33], ag[36], ag[41], ag[45], ag[47], ag[48]]:
+            r = 3  # 答案是 C (新加入 36, 41, 45, 47, 48)
+        else:
+            r = 4
+
+        view = ScienceView(r, self ,author=author, score=score, count=count)
+        return text, view
+  
+
+
+
+    @app_commands.command(name="english_test", description="出一份英語測驗考你")
+    async def english(self, interaction: discord.Interaction):
+        text, view = self.create_english_question(score=0, count=0, author=interaction.user)
+        
+        await interaction.response.send_message(content=text, view=view)
+        view.message = await interaction.original_response()
+
+    def create_english_question(self, score=0, count=0, author=None):
+
+        ac = [
+            "The weather is so ______ today that many people are wearing heavy coats and scarves.\n(A) warm \n(B) freezing \n(C) humid \n(D) bright", # ac[0] -> B (2)
+            "Sally is a very ______ student; she always arrives at school 20 minutes before the bell rings.\n(A) punctual \n(B) lazy \n(C) careless \n(D) dishonest", # ac[1] -> A (1)
+            "To protect the environment, we should ______ the use of plastic bags when shopping.\n(A) increase \n(B) reduce \n(C) create \n(D) accept", # ac[2] -> B (2)
+            "The heavy rain caused a terrible traffic ______ on the highway this morning.\n(A) light \n(B) sign \n(C) jam \n(D) rule", # ac[3] -> C (3)
+            "After searching for hours, the police finally found the ______ keys under the sofa.\n(A) lost \n(B) broken \n(C) modern \n(D) expensive", # ac[4] -> A (1)
+            "This restaurant is famous for its delicious steak, so it is always ______ with customers on weekends.\n(A) crowded \n(B) empty \n(C) quiet \n(D) boring", # ac[5] -> A (1)
+            "Regular exercise and a balanced diet are very important for maintaining good ______.\n(A) wealth \n(B) health \n(C) memory \n(D) standard", # ac[6] -> B (2)
+            "The company decided to ______ the creative young man as their new marketing manager.\n(A) fire \n(B) hire \n(C) ignore \n(D) waste", # ac[7] -> B (2)
+            "The internet allows people around the world to ______ with each other instantly.\n(A) communicate \n(B) compete \n(C) complain \n(D) combine", # ac[8] -> A (1)
+            "Although the question was very ______, Leo solved it within just one minute.\n(A) simple \n(B) difficult \n(C) wrong \n(D) common", # ac[9] -> B (2)
+            "The doctor advised Tom to get enough ______ after the surgery so his body could heal faster.\n(A) pressure \n(B) rest \n(C) danger \n(D) weight", # ac[10] -> B (2)
+            "I cannot hear the news clearly; could you please turn up the ______ on the TV?\n(A) screen \n(B) volume \n(C) channel \n(D) budget", # ac[11] -> B (2)
+            "The little girl felt ______ when she had to stand on stage and speak in front of hundreds of people.\n(A) nervous \n(B) excited \n(C) proud \n(D) comfortable", # ac[12] -> A (1)
+            "Technology has changed our lives ______, making it much easier to shop and work from home.\n(A) safely \n(B) deeply \n(C) barely \n(D) slightly", # ac[13] -> B (2)
+            "Smoking is strictly ______ inside the museum to prevent fire and protect the artworks.\n(A) allowed \n(B) forbidden \n(C) invited \n(D) discovered", # ac[14] -> B (2)
+            "The guide gave us a brief ______ of the ancient castle before we entered.\n(A) prescription \n(B) description \n(C) collection \n(D) permission", # ac[15] -> B (2)
+            "If you don't hurry up, we will ______ the last train and have to take a taxi home.\n(A) catch \n(B) miss \n(C) board \n(D) drive", # ac[16] -> B (2)
+            "The sudden earthquake caused great ______ to many old buildings in the city center.\n(A) damage \n(B) progress \n(C) success \n(D) profit", # ac[17] -> A (1)
+            "Jane is very ______; she always says \"please\" and \"thank you\" to everyone she meets.\n(A) rude \n(B) polite \n(C) proud \n(D) cruel", # ac[18] -> B (2)
+            "The movie was so ______ that half of the audience fell asleep before it ended.\n(A) touching \n(B) boring \n(C) exciting \n(D) scary", # ac[19] -> B (2)
+            "You need to enter a valid ______ to log into your email account securely.\n(A) address \n(B) password \n(C) keyboard \n(D) message", # ac[20] -> B (2)
+            "The chef added some special herbs to the soup to improve its ______.\n(A) price \n(B) size \n(C) flavor \n(D) weight", # ac[21] -> C (3)
+            "It is polite to ______ your shoes before entering someone's house in Taiwan.\n(A) take off \n(B) put on \n(C) try on \n(D) look for", # ac[22] -> A (1)
+            "Because of his excellent performance, Kevin received a ______ from his boss last month.\n(A) punishment \n(B) complaint \n(C) compliment \n(D) replacement", # ac[23] -> C (3)
+            "The dynamic city offers various ______ opportunities for young professionals.\n(A) employment \n(B) retirement \n(C) punishment \n(D) excitement", # ac[24] -> A (1)
+            "We need to ______ a table at the restaurant in advance because it is always full on Friday nights.\n(A) book \n(B) break \n(C) sell \n(D) drop", # ac_new[0] -> A (1)
+            "The customer made a formal ______ to the manager about the poor service she received.\n(A) movement \n(B) treatment \n(C) agreement \n(D) complaint", # ac_new[1] -> D (4)
+            "Although the two sisters look very similar, they have completely different ______.\n(A) secrets \n(B) personalities \n(C) sentences \n(D) temperatures", # ac_new[2] -> B (2)
+            "The price of vegetables usually goes up ______ after a severe typhoon hits the island.\n(A) safely \n(B) sharply \n(C) barely \n(D) weakly", # ac_new[3] -> B (2)
+            "Our teacher encourages us to ask questions in class to ______ our speaking skills.\n(A) improve \n(B) refuse \n(C) destroy \n(D) control", # ac_new[4] -> A (1)
+            "It is ______ to check your tire pressure before going on a long road trip.\n(A) dangerous \n(B) essential \n(C) creative \n(D) commercial", # ac_new[5] -> B (2)
+            "Due to the dense fog, the airport decided to ______ all flights until tomorrow morning.\n(A) cancel \n(B) support \n(C) confirm \n(D) update", # ac_new[6] -> A (1)
+            "Mary is an ______ girl who loves joining different clubs and making new friends.\n(A) ancient \n(B) outgoing \n(C) anxious \n(D) innocent", # ac_new[7] -> B (2)
+            "The factory produces a wide ______ of toys that are exported to countries all over the world.\n(A) variety \n(B) pressure \n(C) distance \n(D) boundary", # ac_new[8] -> A (1)
+            "Students are required to show their ID cards at the gate to prove their ______.\n(A) memory \n(B) identity \n(C) delivery \n(D) industry", # ac_new[9] -> B (2)
+            "The young musician practices the piano every day to perfect his ______ before the concert.\n(A) technique \n(B) decision \n(C) passenger \n(D) standard", # ac[35] -> A (1)
+            "The movie was so ______ that many people in the theater started to cry during the final scene.\n(A) boring \n(B) touching \n(C) sudden \n(D) private", # ac[36] -> B (2)
+            "In order to avoid traffic jams, we decided to take the ______ instead of driving our own car.\n(A) highway \n(B) pathway \n(C) subway \n(D) runway", # ac[37] -> C (3)
+            "The manager gave a clear ______ of the project so that everyone understood what to do next.\n(A) reservation \n(B) decoration \n(C) population \n(D) explanation", # ac[38] -> D (4)
+            "It is highly recommended to back up your important ______ in case your computer crashes.\n(A) prices \n(B) files \n(C) rules \n(D) tools", # ac[39] -> B (2)
+            "Due to the heavy snowstorm, all schools in the region will be closed ______ tomorrow.\n(A) since \n(B) through \n(C) until \n(D) inside", # ac[40] -> C (3)
+            "Although the restaurant is very expensive, the quality of the food is quite ______.\n(A) modern \n(B) common \n(C) simple \n(D) excellent", # ac[41] -> D (4)
+            "The new smartphone has a powerful camera that can take clear photos even at ______.\n(A) night \n(B) dawn \n(C) noon \n(D) dusk", # ac[42] -> A (1)
+            "The doctor advised Mr. Green to exercise regularly to lower his blood ______.\n(A) volume \n(B) pressure \n(C) distance \n(D) language", # ac[43] -> B (2)
+            "The city council is planning to build a new public ______ for families to relax on weekends.\n(A) office \n(B) factory \n(C) park \n(D) market", # ac[44] -> C (3)
+            "The customer service agent helped me solve the issue on the website very ______.\n(A) slowly \n(B) rarely \n(C) weakly \n(D) quickly", # ac[45] -> D (4)
+            "Please remember to sign your name on the ______ of the application form before submitting it.\n(A) bottom \n(B) middle \n(C) surface \n(D) center", # ac[46] -> A (1)
+            "The international company provides excellent career ______ for young professionals.\n(A) punishments \n(B) opportunities \n(C) replacements \n(D) complaints", # ac[47] -> B (2)
+            "After a long day of hard work, a warm bath can help you feel completely ______.\n(A) stressed \n(B) confused \n(C) relaxed \n(D) frightened", # ac[48] -> C (3)
+            "The teacher praised the students for their outstanding ______ on the final exam.\n(A) dictionary \n(B) ingredient \n(C) environment \n(D) performance" # ac[49] -> D (4)
+        ]
+
+        x = random.choice(ac)
+
+        text = f"【第 {count + 1} / 10 題】\n{x}"
+
+        if x in [ac[1], ac[4], ac[5], ac[8], ac[12], ac[17], ac[22], ac[24], ac[25], ac[29], ac[31], ac[33], ac[35], ac[42], ac[46]]:
+            r = 1  # 答案是 A (新加入 35, 42, 46)
+        elif x in [ac[0], ac[2], ac[6], ac[7], ac[9], ac[10], ac[11], ac[13], ac[14], ac[15], ac[16], ac[18], ac[19], ac[20], ac[27], ac[28], ac[30], ac[32], ac[34], ac[36], ac[39], ac[43], ac[47]]:
+            r = 2  # 答案是 B (新加入 36, 39, 43, 47)
+        elif x in [ac[3], ac[21], ac[23], ac[37], ac[40], ac[44], ac[48]]:
+            r = 3  # 答案是 C (新加入 37, 40, 44, 48)
+        else:
+            r = 4 
+
+        view = EnglishView(r, self, author=author, score=score, count=count)
+        return text, view
+  
+
+
+
+    @app_commands.command(name="social_test", description="出一份社會測驗考你")
+    async def social(self, interaction: discord.Interaction):
+        text, view = self.create_social_question(score=0, count=0, author=interaction.user)
+        
+        await interaction.response.send_message(content=text, view=view)
+        view.message = await interaction.original_response()
+
+    def create_social_question(self, score=0, count=0, author=None):
+
+        ab = [
+            # 0~7 題為歷史篇
+            "西元 1624 年，荷蘭人來到台灣安平建立熱蘭遮城，開始展開對台灣的統治。請問他們當時在台灣主要的經濟活動是什麼？\n(A) 種植稻米並大量外銷日本 \n(B) 招募漢人開墾，發展鹿皮與砂糖轉口貿易 \n(C) 大量開採金礦與煤礦 \n(D) 發展紡織業與造船業", # ab[0] -> B (2)
+            "清領前期，清廷為了防止台灣再次成為反清基地，因而頒布了哪一項政策，嚴格限制漢人渡海來台？\n(A) 劃界封山 \n(B) 禁海令 \n(C) 渡臺禁令 \n(D) 遷界令", # ab[1] -> C (3)
+            "清領後期，台灣因為哪一事件後被迫開港通商，使茶、糖、樟腦大量外銷，經濟重心逐漸北移？\n(A) 鴉片戰爭 \n(B) 天津條約 \n(C) 北京條約 \n(D) 馬關條約", # ab[2] -> B (2)
+            "日本統治台灣初期，面臨財政困難與治安問題。當時哪一位總督推行「特別統治主義」，並推動土地、人口與林野調查，奠定統治基礎？\n(A) 樺山資紀 \n(B) 兒玉源太郎 \n(C) 明石元二郎 \n(D) 八田與一", # ab[3] -> B (2)
+            "日治時期，日本人在台灣興建了當時亞洲最大的水利工程，使嘉南平原由旱田變為水稻良田。請問這座水利設施為何？\n(A) 瑠公圳 \n(B) 曹公圳 \n(C) 嘉南大圳 \n(D) 八堡圳", # ab[4] -> C (3)
+            "西方歷史上，哪一個時期被稱為「文藝復興」，其核心思想強調提升人的價值，反對一味盲從教會的束縛？\n(A) 人本主義 \n(B) 理性主義 \n(C) 人文主義 \n(D) 浪漫主義", # ab[5] -> C (3)
+            "西元 18 世紀，由伏爾泰、孟德斯鳩等人帶起的思想運動，強調用理性與科學來批判專制王權與教會，這被稱為什麼運動？\n(A) 科學革命 \n(B) 啟蒙運動 \n(C) 宗教改革 \n(D) 工業革命", # ab[6] -> B (2)
+            "孟德斯鳩在其著作《法意》中提出，為了防止政府權力濫用，應該將國家權力分為立法、行政與司法，這稱為什麼原則？\n(A) 三權分立 \n(B) 主權在民 \n(C) 天賦人權 \n(D) 社會契約", # ab[7] -> A (1)
+
+            # 8~16 題為地理篇
+            "台灣島位於板塊擠壓的交界帶，地形起伏劇烈。請問台灣島上「面積最大」的地形種類為何？\n(A) 平原 \n(B) 盆地 \n(C) 山地 \n(D) 台地", # ab[8] -> C (3)
+            "台灣氣候同時受到緯度與季風的影響，北部與南部的降雨季節分佈大不相同。請問南部地區的降雨主要集中在什麼季節？\n(A) 春季與秋季 \n(B) 夏季 \n(C) 冬季 \n(D) 全年均勻", # ab[9] -> B (2)
+            "當我們在夏秋之際看氣象預報時，常會聽到颱風在台灣東部海面形成。請問台灣颱風主要的發源地在哪裡？\n(A) 熱帶大西洋海域 \n(B) 西北太平洋熱帶洋面 \n(C) 印度洋沿岸 \n(D) 鄂霍次克海", # ab[10] -> B (2)
+            "中國的黃土高原由於缺乏植被保護，加上夏季多暴雨，導致嚴重的環境問題，也使黃河含有大量泥沙。這指的是哪一種環境問題？\n(A) 土地沙漠化 \n(B) 水土流失 \n(C) 鹽鹼化 \n(D) 土壤酸雨化", # ab[11] -> B (2)
+            "新疆與內蒙古等中國西北地區，因為深居內陸、四周有高山阻擋，海洋水氣難以到達，形成了哪一種氣候類型？\n(A) 溫帶季風氣候 \n(B) 高山氣候 \n(C) 溫帶草原與沙漠氣候 \n(D) 副熱帶季風氣候", # ab[12] -> C (3)
+            "歐洲沿海地區因為受到哪一條洋流與盛行西風的調節，使得西歐與北歐即便緯度較高，冬天也較同緯度地區溫暖？\n(A) 北大西洋暖流 \n(B) 黑潮 \n(C) 親潮 \n(D) 秘魯寒流", # ab[13] -> A (1)
+            "中東（西亞）與北非地區，雖然氣候極為乾燥、水源缺乏，但卻 because 擁有哪一種全球重要的戰略能源，成為富裕且國際局勢動盪的焦點？\n(A) 煤礦 \n(B) 鐵礦 \n(C) 石油 \n(D) 黃金", # ab[14] -> C (3)
+            "日本與台灣同樣位於環太平洋火山地震帶上，因為板塊擠壓，使得日本的地形具有下列哪一種特徵？\n(A) 山多平原少 \n(B) 高原廣大且平坦 \n(C) 盆地全面地形向中心低陷 \n(D) 以廣大的平原為主", # ab[15] -> A (1)
+
+            # 16~24 題為公民篇
+            "每個人在成長過程中，透過與家人、學校、朋友以及媒體的互動，學習社會規範與文化的過程，這在公民課稱為什麼？\n(A) 終身學習 \n(B) 社會化 \n(C) 團體生活 \n(D) 自我實現", # ab[16] -> B (2)
+            "現代民主國家強調「法治」，關於法治精神的敘述，下列何者「正確」？\n(A) 法律是用來管束人民，政府官員不受法律限制 \n(B) 只要政府認為正確的事，不需經過立法程序即可強制執行 \n(C) 法律的制定與執行必須保障人民的權利，且政府與人民皆須遵守 \n(D) 法治就是指人民必須絕對服從政府命令", # ab[17] -> C (3)
+            "我國法律規定，當人民認為政府的「行政處分」違法或不當，導致其權利受損時，在提起訴訟前，應該先向原處分機關的上級機關提起什麼救濟？\n(A) 請願 \n(B) 訴願 \n(C) 訴訟 \n(D) 調解", # ab[18] -> B (2)
+            "在民主國家中，憲法具有最高位階。如果立法院通過的法律與憲法產生牴觸，該法律將會如何？\n(A) 由總統決定是否有效 \n(B) 自動修改憲法以配合法律 \n(C) 牴觸憲法者無效 \n(D) 繼續有效，但必須處罰立委", # ab[19] -> C (3)
+            "當市場上某種熱門商品（例如最新款手機）大缺貨，想買的人遠多於商家有的現貨時，根據供需法則，該商品的價格通常會如何變化？\n(A) 下跌 \n(B) 上漲 \n(C) 保持不變 \n(D) 由政府強制降價", # ab[20] -> B (2)
+            "有些廠商在生產過程中排放廢水、污染河流，導致附近農民無法灌溉，這筆污染代價卻由社會大眾承擔。這種經濟學現象稱為什麼？\n(A) 外部效果（外部成本） \n(B) 機會成本 \n(C) 比較利益 \n(D) 受益原則", # ab[21] -> A (1)
+            "我國中央政府體制為五院制。請問哪一個機關負責掌理全國的預算案提出、政策執行，並對立法院負責？\n(A) 總統府 \n(B) 行政院 \n(C) 監察院 \n(D) 司法院", # ab[22] -> B (2)
+            "在地方自治中，市民如果對市政府的施政感到不滿，可以透過哪一個法定的地方「立法機關」來監督市長與市府團隊？\n(A) 市民大會 \n(B) 市議會 \n(C) 地方檢察署 \n(D) 高等法院", # ab[23] -> B (2)
+            "為了維持社會秩序與公平正義，法院在處理不涉及刑事犯罪的財產糾煙、婚姻問題或契約爭議時，是依據哪一種法律進行審判？\n(A) 刑法 \n(B) 行政法 \n(C) 民法 \n(D) 憲法", # ab[24] -> C (3)
+            # 新題目
+            "西元 19 世紀中期，清廷因為對外戰爭失敗而被迫開港通商。請問當時台灣最早對外開放的兩個港口為何？\n(A) 安平、打狗 \n(B) 淡水、雞籠 \n(C) 鹿港、萬華 \n(D) 安平、淡水", # ab_new -> D (4)
+            "日治時期，台灣總督府為了解決財政問題並管制民生物資，將哪些重要物資納入公賣（專賣）制度？\n(A) 稻米、小麥、茶葉 \n(B) 鴉片、樟腦、食鹽、菸酒 \n(C) 煤礦、黃金、石油 \n(D) 紡織品、汽車、鋼鐵", # ab_new -> B (2)
+            "西元 1930 年代，日本在台灣推行「皇民化運動」，下列哪一項措施「不屬於」當時推行的內容？\n(A) 鼓勵漢人改用日本姓氏 \n(B) 強制普及日語教育 \n(C) 參拜日本神社 \n(D) 興建烏山頭水庫與嘉南大圳", # ab_new -> D (4)
+            "台灣的地形深受歐亞板塊與菲律賓海板塊擠壓的影響。請問這兩個板塊的交界線主要位於台灣的哪一個地形區？\n(A) 花東縱谷 \n(B) 中央山脈 \n(C) 海岸山脈 \n(D) 阿里山山脈", # ab_new -> A (1)
+            "台灣的河川具有許多獨特的地理特徵。下列關於台灣河川的敘述，何者「正確」？\n(A) 河長水豐，航運價值極高 \n(B) 水流平緩，四季流量非常穩定 \n(C) 坡陡流急，水能資源豐富但不利航運 \n(D) 多為內流河，最後注入盆地中心", # ab_new -> C (3)
+            "新北市與東北角海岸擁有許多著名的地質景觀，例如野柳的「女王頭」。請問這種地形主要是由哪一種外力作用長期形塑而成的？\n(A) 冰河侵蝕作用 \n(B) 風化與海蝕作用 \n(C) 河流堆積作用 \n(D) 火山噴發作用", # ab_new -> B (2)
+            "在現代民主國家中，當人民的基本權利受到公權力不法侵害時，國家必須提供救濟管道。這種保障人民權利不受國家任意侵害的原則稱為什麼？\n(A) 主權在民原則 \n(B) 權力分立原則 \n(C) 基本人權保障（司法救濟） \n(D) 媒體監督原則", # ab_new -> C (3)
+            "我國《刑法》規定，未滿幾歲的兒童或少年因為犯罪行為，屬於「無責任能力人」，依法免除其刑事責任，而是採取保護處分？\n(A) 14 歲 \n(B) 16 歲 \n(C) 18 歲 \n(D) 20 歲", # ab_new -> A (1)
+            "當國際市場上的原油價格暴漲時，台灣的中油公司隨後也宣布調漲國內汽柴油價格。這主要是因為哪一項經濟學因素改變了？\n(A) 消費者的購買欲望增加 \n(B) 生產者的生產成本提高 \n(C) 政府實施價格管制政策 \n(D) 商品出現供過於求的現象", # ab_new -> B (2)
+            "在地方政府的組織架構中，負責掌理地方編列預算、推動地方建設（如修路、收垃圾），並屬於「行政機關」的是下列何者？\n(A) 縣市議會 \n(B) 縣市政府 \n(C) 地方檢查署 \n(D) 調解委員會", # ab_new -> B (2)
+            "西元 19 世紀中期，清廷因為對外戰爭失敗而被迫開港通商。請問當時台灣最早對外開放的兩個港口為何？\n(A) 安平、打狗 \n(B) 淡水、雞籠 \n(C) 鹿港、萬華 \n(D) 安平、淡水", # ab -> D (4)
+            "日治時期，台灣總督府為了解決財政問題並管制民生物資，將哪些重要物資納入公賣（專賣）制度？\n(A) 稻米、小麥、茶葉 \n(B) 鴉片、樟腦、食鹽、菸酒 \n(C) 煤礦、黃金、石油 \n(D) 紡織品、汽車、鋼鐵", # ab -> B (2)
+            "西元 1930 年代，日本在台灣推行「皇民化運動」，下列哪一項措施「不屬於」當時推行的內容？\n(A) 鼓勵漢人改用日本姓氏 \n(B) 強制普及日語教育 \n(C) 參拜日本神社 \n(D) 興建烏山頭水庫與嘉南大圳", # ab -> D (4)
+            "台灣的地形深受歐亞板塊與菲律賓海板塊擠壓的影響。請問這兩個板塊的交界線主要位於台灣的哪一個地形區？\n(A) 花東縱谷 \n(B) 中央山脈 \n(C) 海岸山脈 \n(D) 阿里山山脈", # ab -> A (1)
+            "台灣的河川具有許多獨特的地理特徵。下列關於台灣河川的敘述，何者「正確」？\n(A) 河長水豐，航運價值極高 \n(B) 水流平緩，四季流量非常穩定 \n(C) 坡陡流急，水能資源豐富但不利航運 \n(D) 多為內流河，最後注入盆地中心", # ab -> C (3)
+            "新北市與東北角海岸擁有許多著名的地質景觀，例如野柳的「女王頭」。請問這種地形主要是由哪一種外力作用長期形塑而成的？\n(A) 冰河侵蝕作用 \n(B) 風化與海蝕作用 \n(C) 河流堆積作用 \n(D) 火山噴發作用", # ab -> B (2)
+            "在現代民主國家中，當人民的基本權利受到公權力不法侵害時，國家必須提供救濟管道。這種保障人民權利不受國家任意侵害的原則稱什麼？\n(A) 主權在民原則 \n(B) 權力分立原則 \n(C) 基本人權保障（司法救濟） \n(D) 媒體監督原則", # ab -> C (3)
+            "我國《刑法》規定，未滿幾歲的兒童或少年因為犯罪行為，屬於「無責任能力人」，依法免除其刑事責任，而是採取保護處分？\n(A) 14 歲 \n(B) 16 歲 \n(C) 18 歲 \n(D) 20 歲", # ab -> A (1)
+            "當國際市場上的原油價格暴漲時，台灣的中油公司隨後也宣布調漲國內汽柴油價格。這主要是因為哪一項經濟學因素改變了？\n(A) 消費者的購買欲望增加 \n(B) 生產者的生產成本提高 \n(C) 政府實施價格管制政策 \n(D) 商品出現供過於求的現象", # ab -> B (2)
+            "在地方政府的組織架構中，負責掌理地方編列預算、推動地方建設（如修路、收垃圾），並屬於「行政機關」的是下列何者？\n(A) 縣市議會 \n(B) 縣市政府 \n(C) 地方檢查署 \n(D) 調解委員會", # ab -> B (2)
+            "西元 1940 年代第二次世界大戰結束後，為了維護世界和平、促進國際合作並防止戰爭再次發生而成立的全球性國際組織為何？\n(A) 國際奧林匹克委員會 \n(B) 世界貿易組織 \n(C) 聯合國 \n(D) 亞太經濟合作會議", # ab -> C (3)
+            "台灣由於四面環海，海岸景觀非常多元。其中西南部海岸多為沙岸，平直且平緩。請問這種海岸地形最適合發展下列哪一種經濟活動？\n(A) 養殖漁業與曬鹽 \n(B) 建造大型深水良港 \n(C) 發展攀岩與海蝕洞觀光 \n(D) 經營郵輪觀光產業", # ab -> A (1)
+            "現代社會中，「大眾傳播媒體」常被稱為政府立法、行政、司法與監察之外的「第五權」。這主要是因為媒體具有下列哪一項重要功能？\n(A) 制定國家法律與政策 \n(B) 代表國家對外簽署條約 \n(C) 監督政府施政與形成公共意見 \n(D) 直接審判不法犯罪行為", # ab -> C (3)
+            "經濟學中所說的「機會成本」，是指在面臨多個選擇時，被迫放棄的所有選擇中，價值最高的一個。請問下列哪一項敘述最適合作為機會成本的觀念？\n(A) 有得必有失，天下沒有白吃的午餐 \n(B) 只要錢給得多，任何事情都可以做 \n(C) 商品生產得越多，價格就會越便宜 \n(D) 消費者買得越多，賺得就越多", # ab -> A (1)
+            "在民主國家的中央政府分權體制中，哪一個國家機關的主要職權是負責審理法律訴訟、解釋憲法與法律，並保障人民的權益？\n(A) 總統府 \n(B) 行政院 \n(C) 立法院 \n(D) 司法院（法院）" # ab -> D (4)
+
+        ]
+
+        x = random.choice(ab)
+
+        # 💡 進度條文字
+        text = f"【第 {count + 1} / 10 題】\n{x}"
+
+        if x in [ab[7], ab[13], ab[15], ab[21], ab[28], ab[32], ab[38], ab[42], ab[46], ab[48]]:
+            r = 1  # 答案是 A (新加入 38, 42, 46, 48)
+        elif x in [ab[0], ab[2], ab[3], ab[6], ab[9], ab[10], ab[11], ab[16], ab[18], ab[20], ab[22], ab[23], ab[26], ab[30], ab[33], ab[34], ab[36], ab[40], ab[43], ab[44]]:
+            r = 2  # 答案是 B (新加入 36, 40, 43, 44)
+        elif x in [ab[1], ab[4], ab[5], ab[8], ab[12], ab[14], ab[17], ab[19], ab[24], ab[29], ab[31], ab[39], ab[41], ab[45], ab[47]]:
+            r = 3  # 答案是 C (新加入 39, 41, 45, 47)
+        else:
+            r = 4 
+
+        view = SocialView(r, self, author=author, score=score, count=count)
+        return text, view
+        
+    @app_commands.command(name="math_test", description="出一份數學測驗考你")
+    async def math_test(self, interaction: discord.Interaction):
+        # 1. 傳入 author=interaction.user
+        text, view = self.create_math_question(score=0, count=0, author=interaction.user)
+        
+        await interaction.response.send_message(content=text, view=view)
+        view.message = await interaction.original_response()
+
+    def create_math_question(self, score=0, count=0, author=None):
+        s = ""
+        ed = random.randint(1, 100)
+        ad = random.randint(1, 100)
+        bb = random.randint(1, 4)
+        
+        if bb == 1:
+            s = "+"
+            an = ed + ad
+        elif bb == 2:
+            s = "-"
+            an = ed - ad  
+        elif bb == 3:
+            s = "*"
+            an = ed * ad  
+        elif bb == 4:
+            s = "/"
+            an = round(ed / ad, 2)
+
+        wrong_answers = set()
+        while len(wrong_answers) < 3:
+            offset = random.choice([-5, -4, -3, -2, -1, 1, 2, 3, 4, 5])
+            calc_wrong = round(an + offset, 2)
+            if calc_wrong != an:
+                wrong_answers.add(calc_wrong)
+        
+        wrong_list = list(wrong_answers)
+        # 🎯【關鍵修正點】：完美復原 [0] [1] [2] 索引，不讓清單格式弄崩程式
+        a1, a2, a3 = wrong_list[0], wrong_list[1], wrong_list[2]
+        
+        r = random.randint(1, 4)
+
+        if r == 1:
+            text = f"第 {count + 1} 題： **{ed} {s} {ad} = ?**\n\n1️⃣ {an}\n2️⃣ {a1}\n3️⃣ {a2}\n4️⃣ {a3}"
+        elif r == 2:
+            text = f"第 {count + 1} 題： **{ed} {s} {ad} = ?**\n\n1️⃣ {a1}\n2️⃣ {an}\n3️⃣ {a2}\n4️⃣ {a3}"
+        elif r == 3:
+            text = f"第 {count + 1} 題： **{ed} {s} {ad} = ?**\n\n1️⃣ {a1}\n2️⃣ {a2}\n3️⃣ {an}\n4️⃣ {a3}"
+        elif r == 4:
+            text = f"第 {count + 1} 題： **{ed} {s} {ad} = ?**\n\n1️⃣ {a1}\n2️⃣ {a2}\n3️⃣ {a3}\n4️⃣ {an}"
+
+        # 直接呼叫最外層的 MathView 並帶入 author
+        view = MathView(answer_pos=r, cog=self, author=author, score=score, count=count)
+        return text, view
+
+
+
+async def setup(bot):
+    await bot.add_cog(Funny(bot))
